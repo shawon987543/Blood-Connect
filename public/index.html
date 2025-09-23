@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Blood Connect</title>
+  <style>
+    body { font-family: "Segoe UI", Tahoma, sans-serif; margin: 0; padding: 20px; background: #f9fafb; color: #333; }
+    h1 { text-align: center; color: #d32f2f; margin-bottom: 30px; }
+    h2 { margin-top: 30px; color: #444; border-left: 5px solid #d32f2f; padding-left: 10px; }
+    form { background: #fff; padding: 20px; margin: 15px 0; border-radius: 10px; box-shadow: 0 4px 10px rgba(0,0,0,0.05); display: grid; gap: 10px; }
+    input, button { padding: 10px; border-radius: 6px; border: 1px solid #ccc; font-size: 15px; outline: none; }
+    input:focus { border-color: #d32f2f; box-shadow: 0 0 5px rgba(211,47,47,0.3); }
+    button { background: #d32f2f; color: #fff; border: none; font-weight: bold; cursor: pointer; transition: background 0.2s ease-in-out; }
+    button:hover { background: #b71c1c; }
+    #donorList { margin-top: 20px; display: grid; gap: 15px; }
+    .donor-card { background: #fff; border: 1px solid #eee; padding: 15px; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.05); transition: transform 0.2s; }
+    .donor-card:hover { transform: translateY(-3px); }
+    .donor-card b { font-size: 18px; color: #d32f2f; }
+    .donor-info { margin-top: 8px; font-size: 14px; line-height: 1.6; }
+    .btn-clear { background: #444; margin-top: 10px; }
+    .btn-clear:hover { background: #000; }
+    @media (min-width: 600px) { form { grid-template-columns: 1fr 1fr; } form button { grid-column: span 2; } }
+    @media (min-width: 768px) { #donorList { grid-template-columns: repeat(2, 1fr); } }
+    @media (min-width: 1024px) { #donorList { grid-template-columns: repeat(3, 1fr); } }
+  </style>
+</head>
+<body>
+  <h1>🩸 Blood Connect</h1>
+
+  <h2>Add Donor</h2>
+  <form id="donorForm">
+    <input type="text" name="name" placeholder="Name" required>
+    <input type="text" name="phone" placeholder="Phone" required>
+    <input type="email" name="email" placeholder="Email" required>
+    <input type="text" name="blood" placeholder="Blood Group (A+, O-, etc)" required>
+    <input type="text" name="city" placeholder="City" required>
+    <input type="date" name="lastDonation">
+    <button type="submit">➕ Save Donor</button>
+  </form>
+
+  <h2>Search Donors</h2>
+  <form id="searchForm">
+    <input type="text" name="blood" placeholder="Blood Group (optional)">
+    <input type="text" name="city" placeholder="City (optional)">
+    <button type="submit">🔍 Search</button>
+  </form>
+
+  <h2>Donor List</h2>
+  <button id="clearBtn" class="btn-clear">🗑️ Clear All Donors</button>
+  <div id="donorList"></div>
+
+  <button onclick="syncWithServer()">🔄 Sync with MongoDB</button>
+
+
+  <script>
+    const donorForm = document.getElementById("donorForm");
+    const searchForm = document.getElementById("searchForm");
+    const donorList = document.getElementById("donorList");
+    const clearBtn = document.getElementById("clearBtn");
+
+    // Add donor
+    donorForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const formData = new FormData(donorForm);
+      const data = Object.fromEntries(formData.entries());
+
+      await fetch("/donors", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(data),
+      });
+
+      alert("✅ Donor saved!");
+      donorForm.reset();
+      loadDonors(); // reload list
+      
+    });
+
+    // Search donors (only send non-empty fields). If no filters supplied,
+    // load the full donor list instead of requesting `/donors?` which may
+    // produce an ambiguous query string.
+    searchForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const formData = new FormData(searchForm);
+      const params = new URLSearchParams();
+      for (const [key, value] of formData.entries()) {
+        if (value.trim() !== "") params.append(key, value.trim());
+      }
+
+      // If no filters were provided, just reload the full list
+      if (!params.toString()) {
+        loadDonors();
+        return;
+      }
+
+      const res = await fetch(`/donors?${params.toString()}`);
+      const donors = await res.json();
+      displayDonors(donors);
+    });
+
+    // Clear all donors (admin only)
+    clearBtn.addEventListener("click", async () => {
+      if (!confirm("⚠️ Are you sure you want to delete ALL donors? This action requires an admin key.")) return;
+
+      const key = prompt('Enter admin key to proceed:');
+      if (!key) {
+        alert('Admin key required. Action cancelled.');
+        return;
+      }
+
+      const res = await fetch('/donors', { method: 'DELETE', headers: { 'x-admin-key': key } });
+      if (res.ok) {
+        alert('🗑️ All donors cleared!');
+        loadDonors();
+      } else {
+        const body = await res.json().catch(() => ({}));
+        alert('Forbidden: invalid admin key');
+      }
+    });
+
+    // Load all donors initially
+    async function loadDonors() {
+      const res = await fetch("/donors");
+      const donors = await res.json();
+      displayDonors(donors);
+    }
+
+    // Render donor list
+    function displayDonors(donors) {
+      donorList.innerHTML = donors.length
+        ? donors.map(d => `
+          <div class="donor-card">
+            <b>${d.name}</b> (${d.blood})
+            <div class="donor-info">
+              📞 ${d.phone} | 📧 ${d.email}<br>
+              🏙️ ${d.city} | 🗓️ Last Donation: ${d.lastDonation ? new Date(d.lastDonation).toLocaleDateString() : "N/A"}
+            </div>
+          </div>
+        `).join("")
+        : "<p>No donors found.</p>";
+    }
+
+    loadDonors();
+    // Sync LocalStorage donors to MongoDB server
+async function syncWithServer() {
+  const donors = getDonors();
+  if (!donors.length) {
+    alert("✅ Local donors already synced.");
+    return;
+  }
+
+  let successCount = 0;
+  for (const donor of donors) {
+    try {
+      const res = await fetch("http://localhost:5000/donors", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(donor),
+      });
+      if (res.ok) {
+        successCount++;
+      }
+    } catch (err) {
+      console.warn("⚠️ Sync failed for donor:", donor, err);
+    }
+  }
+
+  if (successCount > 0) {
+    alert(`✅ Synced ${successCount} donors with MongoDB`);
+    // Clear local after sync (optional)
+    saveDonors([]);
+    loadDonors();
+  } else {
+    alert("❌ Sync failed, server may be offline");
+  }
+}
+
+  </script>
+</body>
+</html>
